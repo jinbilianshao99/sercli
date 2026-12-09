@@ -1,0 +1,20 @@
+{
+  "name":"health_spo2_hr_v1",
+  "endian":"little",
+  "framing":{
+    "sync_bytes":["55","AA"],
+    "length_field":{"offset":3,"size":1,"endian":"little","add_bytes":4},
+    "max_frame_len":256
+  },
+  "checksum":{"type":"sum8","start_offset":2,"end_offset":-2,"check_offset":-1,"size":1,"endian":"little","on_fail":"warn"},
+  "dispatch":{"offset":2,"size":1},
+  "messages":{
+    "0x81":{"name":"VITALS_REPORT","fields":[
+      {"name":"spo2","offset":4,"type":"u8","unit":"%"},
+      {"name":"heart_rate","offset":5,"type":"u16","unit":"bpm"},
+      {"name":"pi_index","offset":7,"type":"u16","scale":0.1,"unit":"%"},
+      {"name":"sensor_status","offset":9,"type":"u8","enum":{"0":"NORMAL","1":"FINGER_OUT","2":"LOW_PERFUSION","3":"MOTION_ARTIFACT"}}
+    ]},
+    "default":{"name":"UNKNOWN_FRAME","fields":[{"name":"raw_payload","offset":4,"type":"bytes","length":-1}]}
+  }
+}

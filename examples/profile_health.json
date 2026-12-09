@@ -1,0 +1,12 @@
+{
+  "project": "health_monitor_module",
+  "device": "/dev/ttyS2",
+  "baud": 115200,
+  "format": "8N1",
+  "default_timeout_ms": 500,
+  "commands": {
+    "ping": {"hex":"55 AA 01 00","crc":"sum8","expect_hex":"55 AA 81"},
+    "get_version": {"text":"AT+GMR","eol":"crlf","expect":"OK"},
+    "start_measure": {"hex":"55 AA 02 00","crc":"sum8"}
+  }
+}
