@@ -2,6 +2,15 @@
 
 面向 Linux 串口联调与 CI 的 C++17 命令行工具。单一可执行文件，使用 POSIX termios 和项目内附的 nlohmann/json 3.12.0，无需联网获取构建依赖。
 
+## 发布包
+
+当前版本为 **1.1.0**。提供 Linux x86_64、ARMv7 hard-float 和 AArch64 的 `.tar.gz` 包。解压后，`bin/sercli --version` 查看版本，`bin/sercli self-test` 运行 9 组内置检查。包内还包含使用手册、协议、Profile 和回放样本。
+
+```sh
+bin/sercli decode --proto share/sercli/examples/proto_spo2.json \
+  --from-hex-file share/sercli/examples/capture.hex --once --json
+```
+
 ## 构建与验证
 
 在工程根目录执行：
@@ -25,7 +34,9 @@ cmake -S . -B build-arm64 -DCMAKE_TOOLCHAIN_FILE=cmake/aarch64-linux-gnu.cmake -
 cmake --build build-arm64 -j
 ```
 
-工具链须含目标 C++ 标准库及 Linux sysroot。默认动态链接，部署时应使用与板端 libc 和 libstdc++ 匹配的工具链。内置 `sercli self-test` 可在 Linux 目标上直接运行，需要可用的 `/dev/ptmx`，无需 Python 或外部样本。CTest 在本机构建中注册自检，检测到 Python 3 时再注册三套 CLI 测试。完整用法见[使用手册](使用手册.md)。
+工具链须含目标 C++ 标准库及 Linux sysroot。默认动态链接，部署时应使用与板端 libc 和 libstdc++ 匹配的工具链。内置 `sercli self-test` 可在 Linux 目标上直接运行，需要可用的 `/dev/ptmx` 和可写的临时目录，无需 Python 或外部样本。CTest 在本机构建中注册自检，检测到 Python 3 时再注册三套 CLI 测试。完整用法见[使用手册](使用手册.md)。
+
+构建后用 `cpack --config build/CPackConfig.cmake -B release/v1.1.0` 打包。交叉构建时将 `build` 替换成对应构建目录。
 
 ## 收发与监听
 
@@ -65,7 +76,7 @@ dispatch 按 offset、size 和可选 endian 读取命令码，messages 的键可
 |码|含义|
 |---|---|
 |0|执行成功或信号结束监听|
-|1|参数、配置、输入编码或字段边界错误|
+|1|参数、配置、输入编码、字段边界错误或内置自检失败|
 |2|设备打开、互斥、文件或串口 I/O 失败|
 |3|等待响应、结束符或有效帧超时|
 |4|收到响应但断言失败，或校验失败策略为 err|

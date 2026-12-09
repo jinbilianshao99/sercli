@@ -10,12 +10,13 @@ Usage
   sercli <command> [options]
   sercli -d DEVICE -t TEXT
   sercli -d DEVICE --hex HEX
+  sercli --version
 
 Commands
   send     Send bytes, optionally wait for and check a reply
   listen   Monitor incoming bytes in Hex and ASCII
   decode   Decode protocol frames from a port or a capture file
-  self-test  Run built-in codec and serial checks without hardware
+  self-test  Run built-in checks without hardware
 
 Quick start
   sercli send -d /dev/ttyUSB0 -t 'AT' --eol crlf --expect OK
@@ -33,8 +34,8 @@ Run sercli <command> --help for command options.
 Usage
   sercli self-test
 
-Checks byte codecs, checksums, and serial framing over a Linux pseudo-terminal.
-Needs access to /dev/ptmx. Exits 0 if all checks pass, or 1 on failure.
+Checks codecs, PTY send and receive, Profile settings, capture replay and logs.
+Needs /dev/ptmx and a writable temporary directory. Exits 0 if all checks pass, or 1 on failure.
 )";
     return;
   }

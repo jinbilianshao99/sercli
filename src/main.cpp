@@ -8,6 +8,10 @@ int main(int argc, char **argv) {
     print_help({});
     return 0;
   }
+  if (argc == 2 && std::string(argv[1]) == "--version") {
+    std::cout << "sercli " << SERCLI_VERSION << '\n';
+    return 0;
+  }
   if (argc == 2 || argc == 3) {
     std::string flag = argv[argc - 1];
     std::string command = argc == 3 ? argv[1] : "";
