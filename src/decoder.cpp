@@ -104,7 +104,8 @@ Protocol::Protocol(Json j) : spec(std::move(j)), framing(spec.at("framing")) {
       auto k = it.key();
       if (k != "default") {
         size_t end;
-        auto val = std::stoull(k, &end, k.rfind("0x", 0) == 0 ? 16 : 10);
+        bool is_hex = k.rfind("0x", 0) == 0 || k.rfind("0X", 0) == 0;
+        auto val = std::stoull(k, &end, is_hex ? 16 : 10);
         need(end == k.size() && val <= UINT32_MAX, "invalid message key");
         k = id(val);
       }
@@ -208,7 +209,7 @@ std::optional<Record> Protocol::decode(const Bytes &b, bool raw) const {
     size_t pos = number(f.at("offset"));
     int width = widths.at(type);
     Json value;
-    std::string display;
+    std::string display, raw_bits;
     if (!width) {
       int n = number(f.at("length"));
       int64_t end = n < 0 ? index(n) : int64_t(pos) + n;
@@ -232,16 +233,31 @@ std::optional<Record> Protocol::decode(const Bytes &b, bool raw) const {
       if (f.contains("enum") && f["enum"].contains(idx)) {
         value = f["enum"][idx];
         display = value.get<std::string>() + " (" + idx + ")";
-      } else if (type == "f32" || f.contains("scale") || f.contains("bias")) {
-        value = n * f.value("scale", 1.0) + f.value("bias", 0.0);
       } else {
-        value = integer_value;
-        auto fmt = f.value("format", "dec");
-        if (fmt == "hex")
-          display = id(bits);
-        if (fmt == "bin")
-          display =
-              "0b" + std::bitset<32>(bits).to_string().substr(32 - width * 8);
+        bool scaled = f.contains("scale") || f.contains("bias");
+        if (type == "f32" || scaled) {
+          // An implicit +0 would turn an IEEE negative zero into positive zero.
+          if (f.contains("scale"))
+            n *= f.at("scale").get<double>();
+          if (f.contains("bias"))
+            n += f.at("bias").get<double>();
+          value = n;
+          // JSON has no non-finite numbers; retain null on the wire but
+          // distinguish the three common sensor markers in the terminal.
+          if (!std::isfinite(n))
+            display = std::isnan(n) ? "NaN" : (n < 0 ? "-Inf" : "+Inf");
+        } else {
+          value = integer_value;
+        }
+        if (type != "f32") {
+          auto fmt = f.value("format", "dec");
+          auto &pattern = scaled ? raw_bits : display;
+          if (fmt == "hex")
+            pattern = id(bits);
+          if (fmt == "bin")
+            pattern =
+                "0b" + std::bitset<32>(bits).to_string().substr(32 - width * 8);
+        }
       }
     }
     values[key] = value;
@@ -257,6 +273,8 @@ std::optional<Record> Protocol::decode(const Bytes &b, bool raw) const {
           << display;
     if (f.contains("unit"))
       human << " " << f.at("unit").get<std::string>();
+    if (!raw_bits.empty())
+      human << " (raw: " << raw_bits << ")";
   }
   return Record{out, human.str()};
 }

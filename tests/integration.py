@@ -63,6 +63,19 @@ def serial(args, action, code, stop=False, json_output=True):
         os.close(slave)
 
 
+def quoted_echo(master):
+    assert select.select([master], [], [], 2)[0]
+    body = b'"A"\\\r\n'
+    assert os.read(master, 32) == body
+    os.write(master, body)
+
+
+quoted = r'\"A\"\\\r\n'
+reply = serial(['send', '-t', quoted, '--expect', quoted], quoted_echo, 0,
+               json_output=False)
+assert '"' + quoted + '"' in reply
+
+
 def exchange(master):
     assert select.select([master], [], [], 2)[0]
     assert os.read(master, 32) == bytes.fromhex('010300000002C40B')

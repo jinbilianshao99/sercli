@@ -135,10 +135,15 @@ static speed_t speed(int b) {
   }
 }
 Port::Port(const Json &v) {
+  need(v.contains("device"),
+       "specify a serial device with -d PATH or --profile; see sercli ports");
   auto rate = speed(number(v.at("baud")));
   std::string fmt = v.at("format"), flow = v.at("flow"), path = v.at("device");
+  need(!path.empty() && path.find('\0') == std::string::npos,
+       "invalid serial device path");
   need(fmt.size() == 3 && fmt[0] >= '5' && fmt[0] <= '8' &&
-           strchr("NEO", fmt[1]) && (fmt[2] == '1' || fmt[2] == '2'),
+           (fmt[1] == 'N' || fmt[1] == 'E' || fmt[1] == 'O') &&
+           (fmt[2] == '1' || fmt[2] == '2'),
        "invalid serial format");
   need(flow == "none" || flow == "xonxoff" || flow == "rtscts",
        "invalid flow control");
@@ -168,8 +173,12 @@ Port::Port(const Json &v) {
       t.c_cflag |= PARODD;
     if (fmt[2] == '2')
       t.c_cflag |= CSTOPB;
-    if (flow == "xonxoff")
+    if (flow == "xonxoff") {
+      // cfmakeraw leaves inherited (possibly disabled) controls in c_cc.
+      t.c_cc[VSTART] = 0x11;
+      t.c_cc[VSTOP] = 0x13;
       t.c_iflag |= IXON | IXOFF;
+    }
     if (flow == "rtscts")
       t.c_cflag |= CRTSCTS;
     t.c_cc[VMIN] = 1;
@@ -237,10 +246,19 @@ void Port::send(const Bytes &b) {
     auto n = write(fd, b.data() + pos, b.size() - pos);
     if (n > 0)
       pos += n;
-    else if (n == 0 || (errno != EINTR && errno != EAGAIN))
+    else if (n == 0)
+      throw Error(2, "serial write made no progress");
+    else if (errno != EINTR && errno != EAGAIN)
       ioerror("write");
   }
-  while (!stopped && tcdrain(fd) < 0)
+  while (!stopped) {
+    if (tcdrain(fd) == 0)
+      return;
     if (errno != EINTR)
       ioerror("drain");
+  }
+  // A write can be partial; never report a completed TX record for it.
+  throw Error(2, "serial send interrupted; driver accepted " +
+                     std::to_string(pos) + "/" + std::to_string(b.size()) +
+                     " bytes, delivery unconfirmed");
 }

@@ -4,10 +4,40 @@
 #include <ctime>
 #include <iomanip>
 #include <sstream>
+#include <sys/stat.h>
+#include <unistd.h>
+#include <utility>
+
+// A log may be appended to on each record. Keep it separate from inputs even
+// when two paths denote the same existing inode (e.g. hard links).
+static void check_log_target(const Json &v, const std::string &path) {
+  need(!path.empty() && path.find('\0') == std::string::npos,
+       "invalid --log path");
+  struct stat target{}, source{};
+  const bool exists = stat(path.c_str(), &target) == 0;
+  const auto same = [&] {
+    return source.st_dev == target.st_dev && source.st_ino == target.st_ino;
+  };
+  for (auto key : {"profile", "proto", "from-hex-file", "from-bin-file",
+                   "file", "device"}) {
+    if (!v.contains(key))
+      continue;
+    const auto &input = v.at(key).get_ref<const std::string &>();
+    if (path == input || (exists && stat(input.c_str(), &source) == 0 && same()))
+      throw Error(1, std::string("--log must differ from --") + key);
+  }
+  if (exists && v.contains("stdin") && fstat(STDIN_FILENO, &source) == 0 &&
+      S_ISREG(source.st_mode) && same())
+    throw Error(1, "--log must differ from --stdin");
+}
+
 class Output {
   bool json, timestamp;
   bool text_log;
   std::ofstream log;
+  bool needs_json(bool visible) const {
+    return (visible && json) || (logging() && !text_log);
+  }
   static std::string stamp() {
     auto now = std::chrono::system_clock::now();
     auto ms = std::chrono::duration_cast<std::chrono::milliseconds>(
@@ -32,7 +62,9 @@ public:
          "--log-format requires --log");
     text_log = format == "text";
     if (v.contains("log")) {
-      log.open(v.at("log").get<std::string>(), std::ios::app);
+      const auto &path = v.at("log").get_ref<const std::string &>();
+      check_log_target(v, path);
+      log.open(path, std::ios::app);
       if (!log)
         throw Error(2, "cannot open log");
     }
@@ -45,7 +77,9 @@ public:
       s[10] = ' ';
       r.human = "[" + s + "] " + r.human;
     }
-    auto line = r.data.dump(-1, ' ', false, Json::error_handler_t::replace);
+    std::string line;
+    if (needs_json(visible))
+      line = r.data.dump(-1, ' ', false, Json::error_handler_t::replace);
     if (visible) {
       std::cout << (json ? line : r.human) << std::endl;
       if (!std::cout)
@@ -59,6 +93,15 @@ public:
   }
   void bytes(const std::string &event, const Bytes &b, bool showhex, bool ascii,
              bool visible = true) {
+    // Do not build a second, unused copy of a large serial payload.
+    const bool as_text = (visible && !json) || (logging() && text_log);
+    Record record;
+    if (needs_json(visible))
+      record.data = {{"event", event}, {"raw_hex", hex(b)}};
+    if (!as_text) {
+      emit(std::move(record), visible);
+      return;
+    }
     std::ostringstream human;
     human << event << "  |  " << b.size() << " B  |  "
           << (ascii     ? "HEX / ASCII"
@@ -79,7 +122,8 @@ public:
       if (!row.empty())
         human << "\n  \"" << row << '"';
     }
-    emit({{{"event", event}, {"raw_hex", hex(b)}}, human.str()}, visible);
+    record.human = human.str();
+    emit(std::move(record), visible);
   }
 };
 static std::ifstream file(const std::string &path) {
@@ -93,6 +137,8 @@ static Bytes load(std::istream &in) {
   char block[4096];
   while (!stopped && in.read(block, sizeof block).gcount() > 0)
     bytes.insert(bytes.end(), block, block + in.gcount());
+  if (stopped)
+    throw Error(2, "payload read interrupted");
   if (in.bad())
     throw Error(2, "payload read failed");
   return bytes;
@@ -133,28 +179,43 @@ static int send(const Options &o, Output &out) {
     until = s.rfind("hex:", 0) == 0 ? unhex(s.substr(4)) : escaped(s);
     need(!until.empty(), "empty delimiter");
   }
-  if (v.contains("expect"))
-    expects.push_back(escaped(v.at("expect")));
-  if (v.contains("expect-hex"))
-    expects.push_back(unhex(v.at("expect-hex")));
+  const auto add_expects = [&](const char *key, auto decode) {
+    if (!v.contains(key))
+      return;
+    const auto &values = v.at(key);
+    if (values.is_array()) {
+      need(!values.empty(), std::string("empty assertion list: ") + key);
+      for (const auto &value : values)
+        expects.push_back(decode(value.get<std::string>()));
+    } else {
+      expects.push_back(decode(values.get<std::string>()));
+    }
+  };
+  add_expects("expect", escaped);
+  add_expects("expect-hex", unhex);
   int ms = number(v.at("timeout"));
   need(ms || (expects.empty() && until.empty()),
        "assertions and delimiter require positive timeout");
   Port port(v);
   port.send(tx);
   out.bytes("TX", tx, true, false);
-  if (!o.wait || !ms || stopped)
+  if (!o.wait || !ms)
     return 0;
   auto end = Clock::now() + std::chrono::milliseconds(ms);
   Bytes rx, chunk;
   bool terminated = false;
-  auto matched = [&]() {
-    return std::all_of(
-        expects.begin(), expects.end(), [&](const Bytes &needle) {
-          return needle.empty() ||
-                 std::search(rx.begin(), rx.end(), needle.begin(),
-                             needle.end()) != rx.end();
-        });
+  const bool check_reply = !expects.empty();
+  // Search only new bytes plus the overlap needed for a split match.
+  const auto match = [&](size_t old) {
+    const auto seen = [&](const Bytes &needle) {
+      if (needle.empty())
+        return true;
+      size_t start = old >= needle.size() ? old - needle.size() + 1 : 0;
+      return std::search(rx.begin() + start, rx.end(), needle.begin(),
+                         needle.end()) != rx.end();
+    };
+    expects.erase(std::remove_if(expects.begin(), expects.end(), seen),
+                  expects.end());
   };
   while (port.receive(chunk, end)) {
     size_t old = rx.size();
@@ -168,16 +229,22 @@ static int send(const Options &o, Output &out) {
         terminated = true;
         break;
       }
-    } else if (!expects.empty() && matched())
-      break;
+    } else if (check_reply) {
+      match(old);
+      if (expects.empty())
+        break;
+    }
   }
   if (!rx.empty())
     out.bytes("RX", rx, v.at("read-hex"), false);
   if (stopped)
-    return 0;
+    throw Error(2, "serial reply wait interrupted");
   if (rx.empty())
     return 3;
-  if (!matched())
+  // With --until, check only the bytes up to the first delimiter.
+  if (!until.empty())
+    match(0);
+  if (!expects.empty())
     return 4;
   return until.empty() || terminated ? 0 : 3;
 }
@@ -231,6 +298,8 @@ static int decode(const Options &o, Output &out) {
       if (consume(chunk))
         return 0;
     }
+    if (stopped && once && !got)
+      throw Error(2, "decode --once interrupted before a valid frame");
     if (f.bad())
       throw Error(2, "capture read failed");
     need(digits.empty(), "incomplete hex byte at EOF");
@@ -241,11 +310,16 @@ static int decode(const Options &o, Output &out) {
   end = Clock::now() + std::chrono::milliseconds(ms);
   while (!stopped) {
     Deadline deadline = (once || o.wait) ? Deadline(end) : Deadline{};
-    if (!port.receive(chunk, deadline))
-      return stopped ? 0 : 3;
+    if (!port.receive(chunk, deadline)) {
+      if (stopped)
+        break;
+      return 3;
+    }
     if (consume(chunk))
-      break;
+      return 0;
   }
+  if (once && !got)
+    throw Error(2, "decode --once interrupted before a valid frame");
   return 0;
 }
 int run(const Options &o) {

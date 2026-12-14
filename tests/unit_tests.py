@@ -334,6 +334,16 @@ with tempfile.TemporaryDirectory() as tmp:
                     msgFile("d3.bin", 0x82), "--json"], 0)
     assert recs == []
 
+    # Uppercase hex prefix is equivalent to lowercase; leading zeroes still
+    # mean decimal for keys that have neither prefix.
+    spec = dispatchProto({"0X82": {"name": "OTHER", "fields": []},
+                          "010": {"name": "DECIMAL", "fields": []}})
+    for cmd, name in [(0x82, "OTHER"), (10, "DECIMAL")]:
+        recs = records("dispatch " + name,
+                       ["decode", "--proto", spec, "--from-bin-file",
+                        msgFile("prefix.bin", cmd), "--json"], 0)
+        assert [r["msg"] for r in recs] == [name]
+
     # duplicate keys after normalization rejected
     expect("duplicate normalized message keys",
            ["decode", "--proto", dispatchProto({"0x11": {"name": "A", "fields": [
@@ -384,6 +394,30 @@ with tempfile.TemporaryDirectory() as tmp:
                    ["decode", "--proto", p, "--from-bin-file",
                     fieldFile("i4.bin", b"\xA5\x00\x00\x80\x40\x00\x00\x00"), "--json"], 0)
     assert abs(recs[0]["fields"]["v"] - 4.0) < 1e-6
+
+    # The terminal distinguishes IEEE markers. JSON uses null for non-finite
+    # values, but the sign of a finite -0.0 must survive replay.
+    p = fieldProto([{"name": "v", "type": "f32", "offset": 0, "endian": "big"}],
+                   {"fixed_length": 4})
+    samples = fieldFile("float.bin", bytes.fromhex(
+        "80000000 7FC00000 7F800000 FF800000"))
+    args = ["decode", "--proto", p, "--from-bin-file", samples, "--no-timestamp"]
+    text("IEEE human markers", args, 0, "v  -0.0", "v  NaN", "v  +Inf", "v  -Inf")
+    recs = records("IEEE finite and non-finite JSON", args + ["--json"], 0)
+    assert str(recs[0]["fields"]["v"]) == "-0.0"
+    assert [r["fields"]["v"] for r in recs[1:]] == [None, None, None]
+
+    # Explicit bit display complements, not replaces, the scaled reading.
+    p = fieldProto([{"name": "i", "type": "i16", "offset": 0,
+                     "scale": 0.5, "unit": "mV", "format": "hex"},
+                    {"name": "b", "type": "i8", "offset": 1,
+                     "bias": 9, "format": "bin"}], {"fixed_length": 2})
+    args = ["decode", "--proto", p, "--from-bin-file",
+            fieldFile("scaled.bin", bytes.fromhex("FE FF")), "--no-timestamp"]
+    text("scaled signed field bit patterns", args, 0,
+         "i  -1.0 mV (raw: 0xFFFE)", "b  8.0 (raw: 0b11111111)")
+    recs = records("scaled bit display is human-only", args + ["--json"], 0)
+    assert recs[0]["fields"] == {"i": -1, "b": 8}
 
     # bytes field emits uppercase hex without spaces
     p = fieldProto([{"name": "v", "type": "bytes", "offset": 1, "length": 4}])

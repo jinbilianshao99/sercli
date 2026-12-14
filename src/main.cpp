@@ -12,12 +12,13 @@ int main(int argc, char **argv) {
     std::cout << "sercli " << SERCLI_VERSION << '\n';
     return 0;
   }
-  if (argc == 2 || argc == 3) {
-    std::string flag = argv[argc - 1];
-    std::string command = argc == 3 ? argv[1] : "";
-    if ((flag == "--help" || flag == "-h") &&
-        (command.empty() || command == "send" || command == "listen" ||
-         command == "decode" || command == "self-test")) {
+  const std::string first = argv[1];
+  const std::string last = argv[argc - 1];
+  if ((argc == 2 || argc == 3) &&
+      (first == "help" || last == "--help" || last == "-h")) {
+    const std::string command = argc == 2 ? "" : first == "help" ? last : first;
+    if (command.empty() || command == "send" || command == "listen" ||
+        command == "decode" || command == "self-test" || command == "ports") {
       print_help(command);
       return 0;
     }
@@ -29,7 +30,13 @@ int main(int argc, char **argv) {
   sigaction(SIGTERM, &sa, nullptr);
   signal(SIGPIPE, SIG_IGN);
   try {
-    if (std::string(argv[1]) == "self-test") {
+    if (first == "ports") {
+      need(argc == 2 || (argc == 3 && last == "--json"),
+           "usage: sercli ports [--json]");
+      print_ports(argc == 3);
+      return 0;
+    }
+    if (first == "self-test") {
       need(argc == 2, "usage: sercli self-test");
       return self_test();
     }

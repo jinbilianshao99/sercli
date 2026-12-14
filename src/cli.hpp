@@ -6,3 +6,4 @@ struct Options {
   bool wait;
 };
 Options parse(int, char **);
+void print_ports(bool json);

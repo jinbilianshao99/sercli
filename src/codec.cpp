@@ -45,8 +45,9 @@ Bytes escaped(const std::string &s) {
     case 't':
       out.push_back(9);
       break;
+    case '"':
     case '\\':
-      out.push_back(92);
+      out.push_back(s[i]);
       break;
     case 'x':
       need(s.size() - i > 2, "short hex escape");
